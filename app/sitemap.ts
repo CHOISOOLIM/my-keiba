@@ -1,7 +1,6 @@
 import type { MetadataRoute } from 'next';
 import { supabase } from '@/lib/supabase';
 
-export const dynamic = 'force-dynamic';
 
 const BASE_URL = 'https://my-keiba-beta.vercel.app';
 
