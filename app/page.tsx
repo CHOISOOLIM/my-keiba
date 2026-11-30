@@ -44,6 +44,64 @@ function formatDateLabel(yyyymmdd: string) {
   return `${m}/${d}(${days[dateObj.getDay()]})`;
 }
 
+function findDarkHorse(horses: UpcomingRaceRow[]): UpcomingRaceRow | null {
+  if (horses.length < 5) return null;
+  const top1Score = horses[0]?.ai_score ?? 0;
+  const candidates = horses.slice(2); // AI 1~2순위 제외, 3순위 이하에서 선별
+
+  let bestHorse: UpcomingRaceRow | null = null;
+  let bestDarkScore = 0;
+
+  for (const h of candidates) {
+    if (h.ai_score < 28 || h.ai_score < top1Score * 0.55) continue;
+
+    const r = String(h.reason || '');
+    let darkScore = 0;
+    let signalCount = 0;
+
+    if (r.includes('상위 스피드')) {
+      darkScore += 2.2;
+      signalCount += 1;
+    }
+    if (r.includes('감량')) {
+      darkScore += 2.2;
+      signalCount += 1;
+    }
+    if (r.includes('적성')) {
+      darkScore += 2.0;
+      signalCount += 1;
+    }
+    if (r.includes('상승세')) {
+      darkScore += 1.8;
+      signalCount += 1;
+    }
+    if (r.includes('기수 승률')) {
+      darkScore += 1.5;
+      signalCount += 1;
+    }
+    if (h.gate_no >= 1 && h.gate_no <= 3) {
+      darkScore += 1.2;
+      signalCount += 1;
+    }
+
+    // 직전 1위 우승마는 이미 인기마일 확률이 높으므로 제외하고, 저평가 가능성에 가산점
+    if (!r.includes('1위 우승')) {
+      darkScore += 1.5;
+    }
+
+    // 최소 2개 이상의 반등 조건을 충족할 때만 복병마 후보 인정
+    if (signalCount >= 2) {
+      const totalMetric = darkScore * 10 + h.ai_score * 0.2;
+      if (totalMetric > bestDarkScore) {
+        bestDarkScore = totalMetric;
+        bestHorse = h;
+      }
+    }
+  }
+
+  return bestHorse;
+}
+
 function ReasonChips({ reason }: { reason: string }) {
   const parts = String(reason || '')
     .split('·')
@@ -361,9 +419,14 @@ export default function Home() {
                 </div>
               </div>
             </section>
-            <p className="text-[11px] text-slate-400 text-right px-1">
-              ※ 과거 134경주는 AI 알고리즘 백테스트(시뮬레이션) 검증 결과이며, 11/27(금)부터는 실제 사전 예측 기록이 누적됩니다.
-            </p>
+            <div className="text-[11px] text-slate-400 text-right px-1 space-y-0.5">
+              <p>
+                ※ 과거 134경주는 AI 알고리즘 백테스트(시뮬레이션) 검증 결과이며, 11/27(금)부터는 실제 사전 예측 기록이 누적됩니다.
+              </p>
+              <p className="text-slate-500">
+                ※ 한국마사회 공공데이터 확정 집계 시차로 인해 주말 경주 결과는 익일 오전 중 자동 반영됩니다.
+              </p>
+            </div>
           </div>
         )}
 
@@ -456,6 +519,7 @@ export default function Home() {
               {groupedRaces.map((race) => {
                 const top1 = race.horses[0];
                 const top2 = race.horses[1];
+                const darkHorse = findDarkHorse(race.horses);
                 const scoreGap = top1 && top2 ? top1.ai_score - top2.ai_score : 0;
                 const isStrongPick = scoreGap >= 12;
                 const isCloseRace = top1 && top2 && scoreGap <= 4.5;
@@ -506,7 +570,7 @@ export default function Home() {
                       </div>
 
                       {top1 && (
-                        <div className="m-3 p-3.5 rounded-xl bg-gradient-to-r from-amber-500/15 via-amber-500/10 to-transparent border border-amber-500/40">
+                        <div className="m-3 mb-2 p-3.5 rounded-xl bg-gradient-to-r from-amber-500/15 via-amber-500/10 to-transparent border border-amber-500/40">
                           <div className="flex items-center justify-between">
                             <div className="flex items-center gap-2.5">
                               <span className="w-7 h-7 rounded-lg bg-amber-500 text-slate-950 font-black text-sm flex items-center justify-center shadow shrink-0">
@@ -537,46 +601,88 @@ export default function Home() {
                         </div>
                       )}
 
-                      <div className="px-3 pb-2 space-y-1.5">
-                        {visibleHorses.map((h, idx) => (
-                          <div
-                            key={h.id}
-                            className={`px-3 py-2.5 rounded-xl flex items-start justify-between text-xs ${
-                              idx === 0
-                                ? 'bg-slate-800/40 border border-slate-700/60'
-                                : 'bg-slate-950/60 border border-slate-800/60'
-                            }`}
-                          >
-                            <div className="flex items-start gap-2.5 min-w-0">
-                              <span
-                                className={`w-5 h-5 mt-0.5 rounded font-bold flex items-center justify-center shrink-0 ${
-                                  idx === 0
-                                    ? 'bg-amber-500 text-slate-950'
-                                    : idx === 1
-                                    ? 'bg-slate-300 text-slate-950'
-                                    : idx === 2
-                                    ? 'bg-amber-700 text-white'
-                                    : 'bg-slate-800 text-slate-400'
-                                }`}
-                              >
-                                {idx + 1}
+                      {darkHorse && (
+                        <div className="mx-3 mb-2.5 px-3 py-2.5 rounded-xl bg-gradient-to-r from-fuchsia-500/15 via-purple-500/10 to-transparent border border-fuchsia-500/35">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="w-6 h-6 rounded-md bg-fuchsia-500 text-white font-black text-xs flex items-center justify-center shrink-0">
+                                {darkHorse.gate_no}
                               </span>
                               <div className="min-w-0">
                                 <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 font-bold">
-                                    {h.gate_no}번
+                                  <span className="text-[11px] font-black text-fuchsia-300">
+                                    ⚡ 복병마 (고배당 주의)
                                   </span>
-                                  <span className="font-bold text-slate-100">{h.horse_name}</span>
-                                  <span className="text-slate-400">({h.jockey_name})</span>
+                                  <span className="text-sm font-extrabold text-white truncate">
+                                    {darkHorse.horse_name}
+                                  </span>
                                 </div>
-                                <ReasonChips reason={h.reason} />
+                                <p className="text-[11px] text-slate-300">
+                                  기수 {darkHorse.jockey_name} · {darkHorse.weight}kg
+                                </p>
                               </div>
                             </div>
-                            <div className="font-extrabold text-sm text-slate-200 ml-2 shrink-0">
-                              {h.ai_score.toFixed(1)}
+                            <div className="text-right shrink-0">
+                              <div className="text-[10px] text-fuchsia-300/80">AI 점수</div>
+                              <div className="text-sm font-black text-fuchsia-300">
+                                {darkHorse.ai_score.toFixed(1)}
+                              </div>
                             </div>
                           </div>
-                        ))}
+                          <ReasonChips reason={darkHorse.reason} />
+                        </div>
+                      )}
+
+                      <div className="px-3 pb-2 space-y-1.5">
+                        {visibleHorses.map((h, idx) => {
+                          const isDark = darkHorse?.id === h.id;
+                          return (
+                            <div
+                              key={h.id}
+                              className={`px-3 py-2.5 rounded-xl flex items-start justify-between text-xs ${
+                                idx === 0
+                                  ? 'bg-slate-800/40 border border-slate-700/60'
+                                  : isDark
+                                  ? 'bg-fuchsia-950/25 border border-fuchsia-500/30'
+                                  : 'bg-slate-950/60 border border-slate-800/60'
+                              }`}
+                            >
+                              <div className="flex items-start gap-2.5 min-w-0">
+                                <span
+                                  className={`w-5 h-5 mt-0.5 rounded font-bold flex items-center justify-center shrink-0 ${
+                                    idx === 0
+                                      ? 'bg-amber-500 text-slate-950'
+                                      : idx === 1
+                                      ? 'bg-slate-300 text-slate-950'
+                                      : idx === 2
+                                      ? 'bg-amber-700 text-white'
+                                      : 'bg-slate-800 text-slate-400'
+                                  }`}
+                                >
+                                  {idx + 1}
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 font-bold">
+                                      {h.gate_no}번
+                                    </span>
+                                    <span className="font-bold text-slate-100">{h.horse_name}</span>
+                                    <span className="text-slate-400">({h.jockey_name})</span>
+                                    {isDark && (
+                                      <span className="px-1.5 py-0.5 rounded text-[10px] font-black bg-fuchsia-500/20 text-fuchsia-300 border border-fuchsia-500/40">
+                                        ⚡ 복병
+                                      </span>
+                                    )}
+                                  </div>
+                                  <ReasonChips reason={h.reason} />
+                                </div>
+                              </div>
+                              <div className="font-extrabold text-sm text-slate-200 ml-2 shrink-0">
+                                {h.ai_score.toFixed(1)}
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
 
