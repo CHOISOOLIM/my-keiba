@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
@@ -554,7 +554,7 @@ export default function Home() {
                           >
                             {race.meet}
                           </span>
-                          <Link href={/race/${race.race_date}/${meetToSlug(race.meet)}/${race.race_no}} className="font-extrabold text-base text-white hover:text-amber-400 underline decoration-slate-600 underline-offset-4 transition">{race.race_no}경주 →</Link>
+                          <Link href={`/race/${race.race_date}/${meetToSlug(race.meet)}/${race.race_no}`} className="font-extrabold text-base text-white hover:text-amber-400 underline decoration-slate-600 underline-offset-4 transition">{race.race_no}경주 →</Link>
                           <span className="text-xs text-slate-400">
                             · {formatDateLabel(race.race_date)} · {race.distance}m
                           </span>
@@ -721,7 +721,7 @@ export default function Home() {
                       <span className="px-2 py-0.5 text-xs font-bold rounded bg-slate-700 text-slate-200">
                         {race.meet}
                       </span>
-                      <Link href={/race/${race.race_date}/${meetToSlug(race.meet)}/${race.race_no}} className="font-extrabold text-base text-white hover:text-amber-400 underline decoration-slate-600 underline-offset-4 transition">{race.race_no}경주 →</Link>
+                      <Link href={`/race/${race.race_date}/${meetToSlug(race.meet)}/${race.race_no}`} className="font-extrabold text-base text-white hover:text-amber-400 underline decoration-slate-600 underline-offset-4 transition">{race.race_no}경주 →</Link>
                       <span className="text-xs text-slate-400">
                         · {formatDateLabel(race.race_date)} · {race.distance}m
                       </span>
