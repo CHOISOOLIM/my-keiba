@@ -1,6 +1,7 @@
 ﻿'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
 
 interface UpcomingRaceRow {
@@ -32,6 +33,13 @@ interface PredictionLogRow {
   actual_rank: number | null;
   is_win_hit: boolean;
   is_place_hit: boolean;
+}
+
+function meetToSlug(meet: string) {
+  if (meet === '서울') return 'seoul';
+  if (meet === '부산경남') return 'busan';
+  if (meet === '제주') return 'jeju';
+  return encodeURIComponent(meet);
 }
 
 function formatDateLabel(yyyymmdd: string) {
@@ -546,9 +554,7 @@ export default function Home() {
                           >
                             {race.meet}
                           </span>
-                          <span className="font-extrabold text-base text-white">
-                            {race.race_no}경주
-                          </span>
+                          <Link href={/race/${race.race_date}/${meetToSlug(race.meet)}/${race.race_no}} className="font-extrabold text-base text-white hover:text-amber-400 underline decoration-slate-600 underline-offset-4 transition">{race.race_no}경주 →</Link>
                           <span className="text-xs text-slate-400">
                             · {formatDateLabel(race.race_date)} · {race.distance}m
                           </span>
@@ -715,9 +721,7 @@ export default function Home() {
                       <span className="px-2 py-0.5 text-xs font-bold rounded bg-slate-700 text-slate-200">
                         {race.meet}
                       </span>
-                      <span className="font-extrabold text-base text-white">
-                        {race.race_no}경주
-                      </span>
+                      <Link href={/race/${race.race_date}/${meetToSlug(race.meet)}/${race.race_no}} className="font-extrabold text-base text-white hover:text-amber-400 underline decoration-slate-600 underline-offset-4 transition">{race.race_no}경주 →</Link>
                       <span className="text-xs text-slate-400">
                         · {formatDateLabel(race.race_date)} · {race.distance}m
                       </span>
