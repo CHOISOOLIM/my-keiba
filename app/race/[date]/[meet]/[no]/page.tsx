@@ -1,7 +1,7 @@
+import { Suspense } from 'react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
-
 
 interface RaceHorse {
   id: number;
@@ -109,7 +109,7 @@ export async function generateMetadata({
   };
 }
 
-export default async function RaceDetailPage({
+async function RaceDetailContent({
   params,
 }: {
   params: Promise<{ date: string; meet: string; no: string }>;
@@ -121,7 +121,7 @@ export default async function RaceDetailPage({
 
   if (horses.length === 0) {
     return (
-      <main className="min-h-screen bg-slate-950 text-slate-100 flex flex-col items-center justify-center p-6">
+      <div className="min-h-screen flex flex-col items-center justify-center p-6">
         <p className="text-slate-400 mb-4">해당 경주 데이터를 찾을 수 없습니다.</p>
         <Link
           href="/"
@@ -129,7 +129,7 @@ export default async function RaceDetailPage({
         >
           ← 메인으로 돌아가기
         </Link>
-      </main>
+      </div>
     );
   }
 
@@ -146,136 +146,154 @@ export default async function RaceDetailPage({
       : '상위 2~3두 중심의 안정적인 전개가 예상되는 경주';
 
   return (
-    <main className="min-h-screen bg-slate-950 text-slate-100 pb-16">
-      <div className="max-w-3xl mx-auto px-4 pt-6 space-y-5">
-        <Link
-          href="/"
-          className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-400 hover:text-amber-400 transition"
-        >
-          ← 전체 경주 목록으로 돌아가기
-        </Link>
+    <div className="max-w-3xl mx-auto px-4 pt-6 space-y-5">
+      <Link
+        href="/"
+        className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-400 hover:text-amber-400 transition"
+      >
+        ← 전체 경주 목록으로 돌아가기
+      </Link>
 
-        <header className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="px-2.5 py-0.5 text-xs font-bold rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
-              {meet}
+      <header className="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="px-2.5 py-0.5 text-xs font-bold rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
+            {meet}
+          </span>
+          <h1 className="text-2xl font-black text-white">
+            {raceNo}경주 AI 상세 분석
+          </h1>
+          {isFinished && (
+            <span className="px-2 py-0.5 text-[11px] font-bold rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+              경주 종료 · 검증 완료
             </span>
-            <h1 className="text-2xl font-black text-white">
-              {raceNo}경주 AI 상세 분석
-            </h1>
-            {isFinished && (
-              <span className="px-2 py-0.5 text-[11px] font-bold rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
-                경주 종료 · 검증 완료
-              </span>
-            )}
-          </div>
-          <p className="text-xs text-slate-400 mt-1.5">
-            {formatDateLabel(date)} · 경주거리 {distance}m · 분석 대상 {horses.length}두
-          </p>
+          )}
+        </div>
+        <p className="text-xs text-slate-400 mt-1.5">
+          {formatDateLabel(date)} · 경주거리 {distance}m · 분석 대상 {horses.length}두
+        </p>
 
-          <div className="mt-4 p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 text-xs leading-relaxed text-slate-300">
-            <strong className="text-amber-400 block mb-1">AI 경주 요약 리포트</strong>
-            이번 {meet} {raceNo}경주({distance}m)는 <strong>{raceTypeText}</strong>입니다. AI
-            스코어링 1순위는 <strong>{top1.gate_no}번 {top1.horse_name}</strong>(기수{' '}
-            {top1.jockey_name}, AI 점수 {top1.ai_score.toFixed(1)}점)이며
-            {top2
-              ? `, 2순위 ${top2.gate_no}번 ${top2.horse_name}(${top2.ai_score.toFixed(1)}점)과 ${scoreGap.toFixed(1)}점 차이를 보이고 있습니다.`
-              : '.'}
-            {darkHorse && (
-              <>
-                {' '}
-                고배당 변수로는 <strong>{darkHorse.gate_no}번 {darkHorse.horse_name}</strong>(기수{' '}
-                {darkHorse.jockey_name})가 반등 조건을 충족해 복병마로 포착되었습니다.
-              </>
-            )}
-          </div>
-        </header>
+        <div className="mt-4 p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 text-xs leading-relaxed text-slate-300">
+          <strong className="text-amber-400 block mb-1">AI 경주 요약 리포트</strong>
+          이번 {meet} {raceNo}경주({distance}m)는 <strong>{raceTypeText}</strong>입니다. AI
+          스코어링 1순위는 <strong>{top1.gate_no}번 {top1.horse_name}</strong>(기수{' '}
+          {top1.jockey_name}, AI 점수 {top1.ai_score.toFixed(1)}점)이며
+          {top2
+            ? `, 2순위 ${top2.gate_no}번 ${top2.horse_name}(${top2.ai_score.toFixed(1)}점)과 ${scoreGap.toFixed(1)}점 차이를 보이고 있습니다.`
+            : '.'}
+          {darkHorse && (
+            <>
+              {' '}
+              고배당 변수로는 <strong>{darkHorse.gate_no}번 {darkHorse.horse_name}</strong>(기수{' '}
+              {darkHorse.jockey_name})가 반등 조건을 충족해 복병마로 포착되었습니다.
+            </>
+          )}
+        </div>
+      </header>
 
-        {darkHorse && (
-          <section className="p-4 rounded-2xl bg-gradient-to-r from-fuchsia-500/15 via-purple-500/10 to-transparent border border-fuchsia-500/35">
-            <div className="flex items-center justify-between">
-              <div>
-                <span className="text-xs font-black text-fuchsia-300">⚡ 복병마 (고배당 주의)</span>
-                <div className="text-lg font-extrabold text-white mt-0.5">
-                  {darkHorse.gate_no}번 {darkHorse.horse_name}{' '}
-                  <span className="text-xs font-normal text-slate-300">
-                    (기수 {darkHorse.jockey_name}
-                    {darkHorse.weight ? ` · ${darkHorse.weight}kg` : ''})
-                  </span>
-                </div>
-                <p className="text-xs text-slate-400 mt-1">{darkHorse.reason}</p>
+      {darkHorse && (
+        <section className="p-4 rounded-2xl bg-gradient-to-r from-fuchsia-500/15 via-purple-500/10 to-transparent border border-fuchsia-500/35">
+          <div className="flex items-center justify-between">
+            <div>
+              <span className="text-xs font-black text-fuchsia-300">⚡ 복병마 (고배당 주의)</span>
+              <div className="text-lg font-extrabold text-white mt-0.5">
+                {darkHorse.gate_no}번 {darkHorse.horse_name}{' '}
+                <span className="text-xs font-normal text-slate-300">
+                  (기수 {darkHorse.jockey_name}
+                  {darkHorse.weight ? ` · ${darkHorse.weight}kg` : ''})
+                </span>
               </div>
-              <div className="text-right">
-                <div className="text-[11px] text-fuchsia-300/80">AI 점수</div>
-                <div className="text-xl font-black text-fuchsia-300">
-                  {darkHorse.ai_score.toFixed(1)}
-                </div>
+              <p className="text-xs text-slate-400 mt-1">{darkHorse.reason}</p>
+            </div>
+            <div className="text-right">
+              <div className="text-[11px] text-fuchsia-300/80">AI 점수</div>
+              <div className="text-xl font-black text-fuchsia-300">
+                {darkHorse.ai_score.toFixed(1)}
               </div>
             </div>
-          </section>
-        )}
-
-        <section className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
-          <div className="px-4 py-3 bg-slate-800/70 border-b border-slate-800 font-extrabold text-sm text-white">
-            전체 출전마 AI 스코어링 순위표
-          </div>
-          <div className="divide-y divide-slate-800/80">
-            {horses.map((h, idx) => (
-              <div
-                key={h.id}
-                className={`p-3.5 flex items-center justify-between gap-3 ${
-                  idx === 0 ? 'bg-amber-500/5' : ''
-                }`}
-              >
-                <div className="flex items-start gap-3 min-w-0">
-                  <span
-                    className={`w-6 h-6 mt-0.5 rounded-md font-black text-xs flex items-center justify-center shrink-0 ${
-                      idx === 0
-                        ? 'bg-amber-500 text-slate-950'
-                        : idx === 1
-                        ? 'bg-slate-300 text-slate-950'
-                        : idx === 2
-                        ? 'bg-amber-700 text-white'
-                        : 'bg-slate-800 text-slate-400'
-                    }`}
-                  >
-                    {idx + 1}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 flex-wrap text-sm">
-                      <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 font-bold text-xs">
-                        {h.gate_no}번
-                      </span>
-                      <span className="font-extrabold text-white">{h.horse_name}</span>
-                      <span className="text-xs text-slate-400">
-                        ({h.jockey_name}
-                        {h.weight ? ` · ${h.weight}kg` : ''})
-                      </span>
-                      {darkHorse?.id === h.id && (
-                        <span className="px-1.5 py-0.5 rounded text-[10px] font-black bg-fuchsia-500/20 text-fuchsia-300 border border-fuchsia-500/40">
-                          ⚡ 복병
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[11px] text-slate-400 mt-1">{h.reason}</p>
-                  </div>
-                </div>
-
-                <div className="text-right shrink-0">
-                  <div className="text-base font-black text-amber-400">
-                    {h.ai_score.toFixed(1)}
-                  </div>
-                  {h.actual_rank && (
-                    <div className="text-[11px] font-bold text-emerald-400">
-                      실제 {h.actual_rank}착
-                    </div>
-                  )}
-                </div>
-              </div>
-            ))}
           </div>
         </section>
-      </div>
+      )}
+
+      <section className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+        <div className="px-4 py-3 bg-slate-800/70 border-b border-slate-800 font-extrabold text-sm text-white">
+          전체 출전마 AI 스코어링 순위표
+        </div>
+        <div className="divide-y divide-slate-800/80">
+          {horses.map((h, idx) => (
+            <div
+              key={h.id}
+              className={`p-3.5 flex items-center justify-between gap-3 ${
+                idx === 0 ? 'bg-amber-500/5' : ''
+              }`}
+            >
+              <div className="flex items-start gap-3 min-w-0">
+                <span
+                  className={`w-6 h-6 mt-0.5 rounded-md font-black text-xs flex items-center justify-center shrink-0 ${
+                    idx === 0
+                      ? 'bg-amber-500 text-slate-950'
+                      : idx === 1
+                      ? 'bg-slate-300 text-slate-950'
+                      : idx === 2
+                      ? 'bg-amber-700 text-white'
+                      : 'bg-slate-800 text-slate-400'
+                  }`}
+                >
+                  {idx + 1}
+                </span>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap text-sm">
+                    <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-200 font-bold text-xs">
+                      {h.gate_no}번
+                    </span>
+                    <span className="font-extrabold text-white">{h.horse_name}</span>
+                    <span className="text-xs text-slate-400">
+                      ({h.jockey_name}
+                      {h.weight ? ` · ${h.weight}kg` : ''})
+                    </span>
+                    {darkHorse?.id === h.id && (
+                      <span className="px-1.5 py-0.5 rounded text-[10px] font-black bg-fuchsia-500/20 text-fuchsia-300 border border-fuchsia-500/40">
+                        ⚡ 복병
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-400 mt-1">{h.reason}</p>
+                </div>
+              </div>
+
+              <div className="text-right shrink-0">
+                <div className="text-base font-black text-amber-400">
+                  {h.ai_score.toFixed(1)}
+                </div>
+                {h.actual_rank && (
+                  <div className="text-[11px] font-bold text-emerald-400">
+                    실제 {h.actual_rank}착
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+export default function RaceDetailPage({
+  params,
+}: {
+  params: Promise<{ date: string; meet: string; no: string }>;
+}) {
+  return (
+    <main className="min-h-screen bg-slate-950 text-slate-100 pb-16">
+      <Suspense
+        fallback={
+          <div className="max-w-3xl mx-auto px-4 pt-20 text-center text-sm text-slate-400">
+            경주 상세 분석 데이터를 불러오는 중입니다...
+          </div>
+        }
+      >
+        <RaceDetailContent params={params} />
+      </Suspense>
     </main>
   );
 }
