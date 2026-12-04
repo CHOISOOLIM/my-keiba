@@ -1,0 +1,54 @@
+name: MY-KEIBA Korea Auto Pipeline
+
+on:
+  schedule:
+    # 매주 금·토·일 오전 08:30 KST (UTC 23:30 목·금·토) - 출전표 예측 갱신 및 홍보 발송
+    - cron: '30 23 * * 4,5,6'
+    # 매주 일요일 밤 20:30 KST (UTC 11:30 일) - 주말 결과 동기화 및 적중 성적표 발송
+    - cron: '30 11 * * 0'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: '실행 모드 (preview 또는 result)'
+        required: false
+        default: 'preview'
+
+jobs:
+  run-kr-pipeline:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Create .env.local from Secrets
+        run: |
+          echo "NEXT_PUBLIC_SUPABASE_URL=${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}" >> .env.local
+          echo "SUPABASE_SERVICE_ROLE_KEY=${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}" >> .env.local
+          echo "KRA_API_KEY=${{ secrets.KRA_API_KEY }}" >> .env.local
+          echo "TELEGRAM_BOT_TOKEN=${{ secrets.TELEGRAM_BOT_TOKEN }}" >> .env.local
+          echo "TELEGRAM_CHAT_ID=${{ secrets.TELEGRAM_CHAT_ID }}" >> .env.local
+          echo "TELEGRAM_CHANNEL_ID=${{ secrets.TELEGRAM_CHANNEL_ID }}" >> .env.local
+
+      - name: Update Predictions & Sync Results
+        run: node predict-upcoming.mjs
+
+      - name: Send Telegram & SNS Promo Report
+        run: |
+          MODE="${{ github.event.inputs.mode }}"
+          if [ -z "$MODE" ]; then
+            DAY=$(date -u +%u)
+            if [ "$DAY" = "7" ]; then
+              MODE="result"
+            else
+              MODE="preview"
+            fi
+          fi
+          node telegram-report-kr.mjs "$MODE"
