@@ -358,7 +358,7 @@ export default function Home() {
               </h1>
             </div>
             <p className="text-xs text-slate-400 mt-1">
-              한국마사회 24,304건 연간 실전 기록 & 통산 전적 기반 AI 스코어링
+              한국마사회 76,638건 3개년(2024~2026) 실전 기록 & 통산 전적 기반 AI 스코어링
             </p>
           </div>
 

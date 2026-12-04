@@ -29,10 +29,9 @@ async function fetchAllMonthResults(yyyymm, meet = '1') {
 
   while (true) {
     const url = `https://apis.data.go.kr/B551015/API214_1/RaceDetailResult_1?ServiceKey=${KRA_KEY}&pageNo=${pageNo}&numOfRows=${numOfRows}&meet=${meet}&rc_month=${yyyymm}&_type=json`;
-    const res = await fetch(url);
-    const text = await res.text();
-
     try {
+      const res = await fetch(url);
+      const text = await res.text();
       const json = JSON.parse(text);
       const body = json?.response?.body;
       const items = body?.items?.item;
@@ -52,11 +51,15 @@ async function fetchAllMonthResults(yyyymm, meet = '1') {
 }
 
 async function runSeed() {
-  console.log('한국마사회 2026년 전체(1~11월) 과거 경주 성적 수집 시작...');
-  const months = [
-    '202601', '202602', '202603', '202604', '202605', '202606',
-    '202607', '202608', '202609', '202610', '202611'
-  ];
+  console.log('한국마사회 3개년(2024.01 ~ 2026.12) 전체 과거 경주 성적 수집 시작...');
+
+  const months = [];
+  for (const year of [2024, 2025, 2026]) {
+    for (let m = 1; m <= 12; m++) {
+      months.push(`${year}${String(m).padStart(2, '0')}`);
+    }
+  }
+
   const meets = [
     { code: '1', name: '서울' },
     { code: '3', name: '부산경남' },
@@ -66,9 +69,10 @@ async function runSeed() {
   const recordMap = new Map();
 
   for (const m of months) {
+    let monthTotal = 0;
     for (const meet of meets) {
       const items = await fetchAllMonthResults(m, meet.code);
-      console.log(`수집 완료: ${m} ${meet.name} (${items.length}건)`);
+      monthTotal += items.length;
 
       for (const item of items) {
         const hName = cleanHorseName(item.hrName);
@@ -89,17 +93,20 @@ async function runSeed() {
         });
       }
     }
+    if (monthTotal > 0) {
+      console.log(`수집 완료: ${m} (서울·부경·제주 합계 ${monthTotal}건)`);
+    }
   }
 
   const allRecords = Array.from(recordMap.values());
-  console.log(`총 ${allRecords.length}건의 고유 경주 기록 확보. DB 저장 시작...`);
+  console.log(`\n총 ${allRecords.length}건의 3개년 고유 경주 기록 확보. DB 저장 시작...`);
 
   await supabase.from('race_history').delete().neq('id', 0);
 
-  for (let i = 0; i < allRecords.length; i += 250) {
-    const chunk = allRecords.slice(i, i + 250);
+  for (let i = 0; i < allRecords.length; i += 500) {
+    const chunk = allRecords.slice(i, i + 500);
     const { error } = await supabase.from('race_history').insert(chunk);
-    if (error) console.error('race_history 저장 오류:', error.message);
+    if (error) console.error(`race_history 저장 오류 (${i}):`, error.message);
   }
 
   const horseStats = {};
@@ -128,13 +135,13 @@ async function runSeed() {
 
   await supabase.from('horses').delete().neq('horse_name', '');
 
-  for (let i = 0; i < horseRows.length; i += 250) {
-    const chunk = horseRows.slice(i, i + 250);
+  for (let i = 0; i < horseRows.length; i += 500) {
+    const chunk = horseRows.slice(i, i + 500);
     const { error } = await supabase.from('horses').insert(chunk);
-    if (error) console.error('horses 저장 오류:', error.message);
+    if (error) console.error(`horses 저장 오류 (${i}):`, error.message);
   }
 
-  console.log(`완료! 총 ${horseRows.length}마리의 연간 누적 통계 저장 완료.`);
+  console.log(`\n완료! 총 ${allRecords.length}건 경주 기록 및 ${horseRows.length}마리의 3개년 누적 통계 저장 완료.`);
 }
 
 runSeed();
