@@ -1,5 +1,6 @@
-import { createClient } from '@supabase/supabase-js';
+﻿import { createClient } from '@supabase/supabase-js';
 import dotenv from 'dotenv';
+import { postToThreads } from './post-threads.mjs';
 
 dotenv.config({ path: '.env.local' });
 
@@ -66,7 +67,6 @@ async function generatePreviewReport() {
     return;
   }
 
-  // 가장 가까운 경마일 데이터 선택
   const targetDate = rows[0].race_date;
   const dayRows = rows.filter((r) => r.race_date === targetDate);
 
@@ -90,7 +90,6 @@ async function generatePreviewReport() {
       strongPicks.push({ ...top1, gap });
     }
 
-    // 2~5위권 중 상위 스피드 또는 감량 조건을 가진 복병마 추출
     for (const cand of runners.slice(1, 5)) {
       if (
         cand.reason &&
@@ -114,7 +113,7 @@ async function generatePreviewReport() {
     `🐎 [MY-KEIBA] ${dateLabel} (${meetsInDay}) AI 경마 분석 픽`,
     `📊 한국마사회 3개년(76,638건) 실전 데이터 + 최신성 가중치 분석`,
     ``,
-    `★ 단승 강력추천 (점수 격차 우위)`,
+    `🔥 단승 강력추천 (점수 격차 우위)`,
   ];
 
   strongPicks.slice(0, 4).forEach((p) => {
@@ -128,30 +127,45 @@ async function generatePreviewReport() {
   });
 
   lines.push(``);
-  lines.push(`👉 서울·부산경남·제주 전 경주 AI 스코어링 무료 확인`);
+  lines.push(`🔗 서울·부산경남·제주 전 경주 AI 스코어링 무료 확인`);
   lines.push(`${SITE_URL}`);
   lines.push(`※ 과거 공공데이터 통계 기반 참고용 분석 도구입니다.`);
 
   const channelMsg = lines.join('\n');
   await sendTelegram(CHANNEL_CHAT_ID, channelMsg);
 
-  // 2. 개인 텔레그램으로 네이버 블로그 & 스레드 복붙용 원고 발송
-  if (PERSONAL_CHAT_ID) {
-    const samplePick = strongPicks[0] || dayRows[0];
-    const raceDetailUrl = `${SITE_URL}/race/${targetDate}/${encodeURIComponent(samplePick.meet)}/${samplePick.race_no}`;
+  // 2. Threads(스레드) 자동 발행 (본문 + 첫 번째 댓글 링크)
+  const samplePick = strongPicks[0] || dayRows[0];
+  const raceDetailUrl = `${SITE_URL}/race/${targetDate}/${encodeURIComponent(samplePick.meet)}/${samplePick.race_no}`;
 
+  const threadsBody = [
+    `한국마사회 3개년(2024~2026) 76,638건 실전 데이터에 최신성 가중치를 적용해 분석한 ${dateLabel} 경마 AI 픽 업데이트 완료! 🐎`,
+    ``,
+    `오늘 데이터에서 포착된 핵심 축마:`,
+    ...strongPicks.slice(0, 3).map((p) => `• ${p.meet} ${p.race_no}경주: ${p.gate_no}번 ${p.horse_name} (${p.ai_score}점)`),
+    ``,
+    `감 대신 7.6만 건 통계 데이터로 이번 주 흐름 체크해 보세요. 전 경주 분석표와 고배당 복병마는 첫 댓글 링크로 무료로 열어둡니다 👇`,
+  ].join('\n');
+
+  const threadsReply = [
+    `📊 ${dateLabel} 전 경주 AI 분석표 & 복병마 무료 확인`,
+    `${SITE_URL}`,
+    ``,
+    `🔍 주요 경주 상세 스코어 바로가기`,
+    `${raceDetailUrl}`,
+  ].join('\n');
+
+  try {
+    await postToThreads({ text: threadsBody, replyText: threadsReply });
+  } catch (err) {
+    console.error('[Threads] 자동 발행 오류:', err.message);
+  }
+
+  // 3. 개인 텔레그램으로 네이버 블로그 복붙용 원고 발송
+  if (PERSONAL_CHAT_ID) {
     const snsPack = [
-      `📋 [복붙용 SNS · 블로그 홍보 원고 - ${dateLabel}]`,
+      `📋 [복붙용 네이버 블로그 홍보 원고 - ${dateLabel}]`,
       ``,
-      `--- [1] 스레드(Threads) 본문 복붙용 ---`,
-      `한국마사회 3개년(2024~2026) 76,638건 실전 데이터에 최신성 가중치를 적용해 분석한 ${dateLabel} 경마 AI 픽 업데이트 완료! 🐎`,
-      ``,
-      `오늘 데이터에서 포착된 핵심 축마:`,
-      ...strongPicks.slice(0, 3).map((p) => `• ${p.meet} ${p.race_no}경주: ${p.gate_no}번 ${p.horse_name} (${p.ai_score}점)`),
-      ``,
-      `감 대신 7.6만 건 통계 데이터로 이번 주 흐름 체크해 보세요. 전 경주 분석표와 고배당 복병마는 첫 댓글 링크에 무료로 열어뒀습니다 👇`,
-      ``,
-      `--- [2] 네이버 블로그 제목 & 요약 복붙용 ---`,
       `제목: ${dateLabel} ${meetsInDay} 경마 예상 AI 분석 및 고배당 복병마 추천 (마사회 76,638건 데이터)`,
       `본문 요약 링크: ${raceDetailUrl}`,
       `메인 무료 웹앱: ${SITE_URL}`,
@@ -179,7 +193,6 @@ async function generateResultReport() {
   const winHits = top1Logs.filter((l) => l.is_win_hit).length;
   const placeHits = top1Logs.filter((l) => l.is_place_hit).length;
 
-  // 경주별 TOP 3 내 1착 포함률 계산
   const raceWinners = new Set(
     logs.filter((l) => l.actual_rank === 1).map((l) => `${l.race_date}_${l.meet}_${l.race_no}`)
   );
@@ -193,7 +206,7 @@ async function generateResultReport() {
     .filter((l) => l.race_date === latestDate && l.is_win_hit)
     .slice(0, 5);
 
-  const lines = [
+  const threadsResultBody = [
     `📈 [MY-KEIBA] AI 경마 예측기 실전 적중 검증표 리포트`,
     `기준: 한국마사회 3개년(76,638건) 데이터 + 최신성 가중치 모델`,
     ``,
@@ -204,18 +217,31 @@ async function generateResultReport() {
   ];
 
   if (recentWinPicks.length > 0) {
-    lines.push(``);
-    lines.push(`🏆 최근 경마일(${formatDateKor(latestDate)}) 1순위 단승 적중 내역`);
+    threadsResultBody.push(``);
+    threadsResultBody.push(`🏆 최근 경마일(${formatDateKor(latestDate)}) 1순위 단승 적중 내역`);
     recentWinPicks.forEach((w) => {
-      lines.push(`• ${w.meet} ${w.race_no}R : ${w.gate_no}번 ${w.horse_name} (1착 적중)`);
+      threadsResultBody.push(`• ${w.meet} ${w.race_no}R : ${w.gate_no}번 ${w.horse_name} (1착 적중)`);
     });
   }
 
-  lines.push(``);
-  lines.push(`📋 조작 없는 사전 예측 기록 & 전체 검증표 확인`);
-  lines.push(`${SITE_URL}`);
+  const telegramLines = [
+    ...threadsResultBody,
+    ``,
+    `📋 조작 없는 사전 예측 기록 & 전체 검증표 확인`,
+    `${SITE_URL}`,
+  ];
 
-  await sendTelegram(CHANNEL_CHAT_ID, lines.join('\n'));
+  await sendTelegram(CHANNEL_CHAT_ID, telegramLines.join('\n'));
+
+  // Threads 주말 성적표 자동 발행 (본문 + 첫 번째 댓글 링크)
+  try {
+    await postToThreads({
+      text: threadsResultBody.join('\n'),
+      replyText: `📋 조작 없는 사전 예측 기록 & 전체 검증표 확인\n${SITE_URL}`,
+    });
+  } catch (err) {
+    console.error('[Threads] 주간 성적표 발행 오류:', err.message);
+  }
 }
 
 async function main() {
