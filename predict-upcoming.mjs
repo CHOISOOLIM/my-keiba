@@ -43,15 +43,15 @@ function parseYmdToTime(yyyymmdd) {
   return Date.UTC(Number(s.slice(0, 4)), Number(s.slice(4, 6)) - 1, Number(s.slice(6, 8)));
 }
 
-// 시간 감쇠(Time-Decay) 가중치: 최근 6개월(1.0) > 6~12개월(0.7) > 1~3년(0.4)
+// 시간 감쇠(Time-Decay) 가중치 완화: 최근 6개월(1.0) > 6~12개월(0.8) > 1~3년(0.5)
 function getTimeDecayWeight(recordDateStr, refDateStr) {
   const recTime = parseYmdToTime(recordDateStr);
   const refTime = parseYmdToTime(refDateStr);
-  if (!recTime || !refTime) return 0.7;
+  if (!recTime || !refTime) return 0.75;
   const diffDays = Math.max(0, (refTime - recTime) / (1000 * 60 * 60 * 24));
   if (diffDays <= 180) return 1.0;
-  if (diffDays <= 365) return 0.7;
-  return 0.4;
+  if (diffDays <= 365) return 0.8;
+  return 0.5;
 }
 
 function getThisWeekendDates() {
@@ -102,7 +102,7 @@ async function fetchUpcomingEntries(rcDate, meet = '1') {
   }
 }
 
-// 3개년 데이터 + 최신성 가중치(Time-Decay) 적용 정밀 스코어링 엔진
+// 3개년 데이터 + 최신성 가중치 + 표본 평활화 + 정규화 스코어링 엔진 v2
 function calculateTunedWinScore(horseStat, recentHistory, jockeyStat, distAvgSpeedMap, currentEntry, meetName, refDateStr) {
   const gateNo = Number(currentEntry.chulNo || currentEntry.gate_no || 8);
   const targetDist = Number(currentEntry.rcDist || currentEntry.distance || 0);
@@ -114,15 +114,15 @@ function calculateTunedWinScore(horseStat, recentHistory, jockeyStat, distAvgSpe
   const gateBonus =
     gateNo <= 3 ? (isSprint ? 4 : 2.5) : gateNo <= 6 ? 2 : gateNo <= 9 ? 1 : 0;
 
-  // [2] 기수 역량 (3개년 가중치 반영, 제주는 기수 비중 강화 최대 16점, 서울/부경 최대 13점)
+  // [2] 기수 역량 (3개년 가중치 반영, 제주는 기수 비중 강화 최대 15점, 서울/부경 최대 13점)
   let jockeyBonus = 4;
   let jockeyNote = '';
-  if (jockeyStat && jockeyStat.wTotal >= 12) {
+  if (jockeyStat && jockeyStat.wTotal >= 15) {
     const jWinRate = jockeyStat.wWins / jockeyStat.wTotal;
     const jPlaceRate = jockeyStat.wPlaces / jockeyStat.wTotal;
-    const maxJ = isJeju ? 16 : 13;
-    const mult = isJeju ? 52 : 44;
-    jockeyBonus = Math.min(maxJ, Number((jWinRate * mult + jPlaceRate * 16).toFixed(1)));
+    const maxJ = isJeju ? 15 : 13;
+    const mult = isJeju ? 50 : 44;
+    jockeyBonus = Math.min(maxJ, Number((jWinRate * mult + jPlaceRate * 15).toFixed(1)));
     if (jWinRate >= 0.14) {
       jockeyNote = `기수 승률 ${(jWinRate * 100).toFixed(0)}%`;
     }
@@ -150,7 +150,7 @@ function calculateTunedWinScore(horseStat, recentHistory, jockeyStat, distAvgSpe
 
   // 순수 신예마 보수적 평가
   if (totalRaces === 0) {
-    const rookieScore = Number((20 + jockeyBonus + gateBonus).toFixed(1));
+    const rookieScore = Number((22 + jockeyBonus + gateBonus).toFixed(1));
     return {
       score: rookieScore,
       reason: ['첫 출주 신예마', jockeyNote, gateNo <= 4 ? `${gateNo}번 게이트` : null]
@@ -159,41 +159,45 @@ function calculateTunedWinScore(horseStat, recentHistory, jockeyStat, distAvgSpe
     };
   }
 
-  // [3] 최신성 가중 승률 + 연대율 + 꾸준함 시너지 보너스 (최대 42점)
-  const winRate = wTotal >= 2 ? wWins / wTotal : (apiTotal > 0 ? apiWin / apiTotal : 0);
-  const placeRate = wTotal >= 2 ? wPlaces / wTotal : (apiTotal > 0 ? apiPlace / apiTotal : 0);
-  const winScore = Math.min(24, winRate * 100 * 0.65);
-  const placeScore = Math.min(14, placeRate * 100 * 0.25);
-  const consistencyBonus = totalRaces >= 5 && placeRate >= 0.5 ? 4 : 0;
+  // [3] 베이지안 표본 평활화 승률 + 연대율 (소표본 100% 뻥튀기 방지, 최대 36점)
+  const rawWinRate = wTotal >= 2 ? wWins / wTotal : (apiTotal > 0 ? apiWin / apiTotal : 0);
+  const rawPlaceRate = wTotal >= 2 ? wPlaces / wTotal : (apiTotal > 0 ? apiPlace / apiTotal : 0);
+  const sampleReliability = Math.min(1, totalRaces / 6); // 6전 미만은 사전평균(12%/33%)으로 수렴
+  const adjWinRate = rawWinRate * sampleReliability + 0.12 * (1 - sampleReliability);
+  const adjPlaceRate = rawPlaceRate * sampleReliability + 0.33 * (1 - sampleReliability);
 
-  // [4] 최근 3경주 가중 평균 순위 + 슬럼프 감점 (-6점 ~ +28점)
+  const winScore = Math.min(21, adjWinRate * 100 * 0.58);
+  const placeScore = Math.min(12, adjPlaceRate * 100 * 0.21);
+  const consistencyBonus = totalRaces >= 6 && rawPlaceRate >= 0.5 ? 3 : 0;
+
+  // [4] 최근 3경주 가중 평균 순위 (직전 1위 중복 보너스 완화, -6점 ~ +23.5점)
   let formScore = 8;
   let formNote = '';
 
   if (validRecents.length > 0) {
-    const weights = [0.55, 0.28, 0.17];
+    const weights = [0.48, 0.32, 0.20];
     const last3 = validRecents.slice(0, 3);
     let weightedRankSum = 0;
     let weightTotal = 0;
 
     last3.forEach((r, idx) => {
-      const w = weights[idx] || 0.17;
+      const w = weights[idx] || 0.20;
       weightedRankSum += Math.min(r.rank, 10) * w;
       weightTotal += w;
     });
 
     const wAvgRank = weightedRankSum / weightTotal;
-    formScore = Math.max(0, 23 - (wAvgRank - 1) * 2.9);
+    formScore = Math.max(0, 21 - (wAvgRank - 1) * 2.6);
 
     const last = last3[0];
     if (last3.length >= 3 && last3.every((r) => r.rank >= 6)) {
       formScore -= 6;
       formNote = `최근 부진(직전 ${last.rank}위)`;
     } else if (last.rank === 1) {
-      formScore += 5;
+      formScore += 2.5;
       formNote = '직전 1위 우승';
     } else if (last.rank <= 3) {
-      formScore += 2.5;
+      formScore += 1.5;
       formNote = `직전 ${last.rank}위 입상`;
     } else if (last3.length >= 2 && last.rank < last3[1].rank) {
       formScore += 1.2;
@@ -202,11 +206,11 @@ function calculateTunedWinScore(horseStat, recentHistory, jockeyStat, distAvgSpe
       formNote = `직전 ${last.rank}위`;
     }
   } else if (horseStat && horseStat.avg_rank > 0) {
-    formScore = Math.max(0, 20 - (horseStat.avg_rank - 1) * 2.5);
+    formScore = Math.max(0, 19 - (horseStat.avg_rank - 1) * 2.4);
   }
 
-  // [5] 보정 주파 속도 지수 (서울/부경 비중 강화, 최대 13점)
-  let speedScore = 5;
+  // [5] 보정 주파 속도 지수 비중 강화 (최대 16점)
+  let speedScore = 6;
   let speedNote = '';
   const speedDiffs = [];
   for (const r of validRecents.slice(0, 4)) {
@@ -219,19 +223,23 @@ function calculateTunedWinScore(horseStat, recentHistory, jockeyStat, distAvgSpe
   }
   if (speedDiffs.length > 0) {
     const avgDiff = speedDiffs.reduce((a, b) => a + b, 0) / speedDiffs.length;
-    const maxS = isJeju ? 10 : 13;
-    speedScore = Math.max(0, Math.min(maxS, maxS / 2 + avgDiff * 17));
+    const maxS = isJeju ? 12 : 16;
+    speedScore = Math.max(0, Math.min(maxS, maxS / 2 + avgDiff * 20));
     if (avgDiff >= 0.12) speedNote = '상위 스피드';
   }
 
-  // [6] 3개년 동일 거리 입상 적성 & 부담중량 증감
+  // [6] 3개년 동일 거리 입상 적성 & 부담중량 증감 (제주 고부중 페널티 강화)
   let distBonus = 0;
   let distNote = '';
   if (targetDist > 0 && validRecents.length > 0) {
     const sameDist = validRecents.filter(
       (r) => r.distance > 0 && Math.abs(r.distance - targetDist) <= 100
     );
-    if (sameDist.some((r) => r.rank === 1)) {
+    const sameDistWins = sameDist.filter((r) => r.rank === 1).length;
+    if (sameDistWins >= 2) {
+      distBonus = 5.5;
+      distNote = `${targetDist}m 다승적성`;
+    } else if (sameDistWins === 1) {
       distBonus = 4;
       distNote = `${targetDist}m 우승적성`;
     } else if (sameDist.some((r) => r.rank <= 3)) {
@@ -245,31 +253,35 @@ function calculateTunedWinScore(horseStat, recentHistory, jockeyStat, distAvgSpe
   if (currentWeight > 0 && validRecents.length > 0 && validRecents[0].weight > 0) {
     const diff = currentWeight - validRecents[0].weight;
     if (diff <= -1.5) {
-      weightAdj = isJeju ? 3.5 : 2;
+      weightAdj = isJeju ? 4.0 : 2.5;
       weightNote = `감량(${diff.toFixed(1)}kg)`;
     } else if (diff >= 2.0) {
-      weightAdj = isJeju ? -3 : -2;
+      weightAdj = isJeju ? -5.5 : -2.5;
+      if (isJeju) weightNote = `증량주의(+${diff.toFixed(1)}kg)`;
+    }
+    if (isJeju && currentWeight >= 57.5) {
+      weightAdj -= 2.5;
     }
   }
 
-  const totalScore = Number(
-    Math.max(
-      10,
-      winScore +
-        placeScore +
-        consistencyBonus +
-        formScore +
-        speedScore +
-        distBonus +
-        jockeyBonus +
-        gateBonus +
-        weightAdj
-    ).toFixed(1)
-  );
+  const rawSum =
+    winScore +
+    placeScore +
+    consistencyBonus +
+    formScore +
+    speedScore +
+    distBonus +
+    jockeyBonus +
+    gateBonus +
+    weightAdj;
+
+  // [7] 100점 만점 기준 정규화 스케일링 (상위 15~20% 핵심 축마만 80점 이상 부여)
+  const scaledScore = rawSum <= 70 ? rawSum : 70 + (rawSum - 70) * 0.62;
+  const totalScore = Number(Math.min(96.5, Math.max(10, scaledScore)).toFixed(1));
 
   const reasons = [
-    `승률 ${(winRate * 100).toFixed(0)}%(${winCount}/${totalRaces}전)`,
-    `입상률 ${(placeRate * 100).toFixed(0)}%`,
+    `승률 ${(rawWinRate * 100).toFixed(0)}%(${winCount}/${totalRaces}전)`,
+    `입상률 ${(rawPlaceRate * 100).toFixed(0)}%`,
     formNote,
     speedNote,
     distNote,
@@ -293,7 +305,7 @@ async function runPredictionAndBacktest() {
     fetchAllRows('race_history', 'race_date'),
   ]);
 
-  console.log(`3개년 정밀 엔진 실행 중 (총 ${allHistory.length.toLocaleString()}건 실전 데이터 + 최신성 가중치 적용)...`);
+  console.log(`3개년 정밀 엔진 v2 실행 중 (총 ${allHistory.length.toLocaleString()}건 실전 데이터 + 표본 평활화 적용)...`);
 
   const horseMap = new Map(horsesData.map((h) => [h.horse_name, h]));
   const historyMap = new Map();
@@ -464,7 +476,7 @@ async function runPredictionAndBacktest() {
     const winHits = top1Logs.filter((l) => l.is_win_hit).length;
     const placeHits = top1Logs.filter((l) => l.is_place_hit).length;
     console.log(
-      `3개년+최신성 가중치 백테스트 결과: 총 ${top1Logs.length}경주 중 1순위 단승 적중 ${winHits}회(${(
+      `3개년+최신성 가중치 v2 백테스트 결과: 총 ${top1Logs.length}경주 중 1순위 단승 적중 ${winHits}회(${(
         (winHits / top1Logs.length) *
         100
       ).toFixed(1)}%), 연승(3위 내) 적중 ${placeHits}회(${(
