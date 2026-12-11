@@ -443,7 +443,7 @@ export async function GET(request: Request) {
 
     for (const row of speedSampleRows || []) {
       const jk = cleanJockeyName(row.jockey_name);
-      if (jk && row.rank !== null) {
+      if (jk && row.rank !== null && row.race_date < refToday) {
         const w = getTimeDecayWeight(row.race_date, refToday);
         if (!jockeyStats[jk]) jockeyStats[jk] = { wTotal: 0, wWins: 0, wPlaces: 0 };
         jockeyStats[jk].wTotal += w;
@@ -473,7 +473,8 @@ export async function GET(request: Request) {
       const jkName = cleanJockeyName(item.jkName);
 
       const stat = horseMap.get(normName);
-      const recents = historyMap.get(normName) || [];
+      // 예측 대상 경주일 '이전' 기록만 사용 (당일·미래 결과 누설 방지)
+      const recents = (historyMap.get(normName) || []).filter((r) => r.race_date < date);
       const { score, reason } = calculateTunedWinScore(
         stat,
         recents,

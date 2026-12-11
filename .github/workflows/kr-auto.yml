@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: '실행 모드 (preview, result, 또는 refresh-token)'
+        description: '실행 모드 (preview, result, refresh-token, 또는 predict-only = 홍보 발송 없이 예측만 갱신)'
         required: false
         default: 'preview'
 
@@ -52,7 +52,7 @@ jobs:
         run: node predict-upcoming.mjs
 
       - name: Send Telegram & Threads Promo Report
-        if: github.event.schedule != '0 0 * * 1' && github.event.inputs.mode != 'refresh-token'
+        if: github.event.schedule != '0 0 * * 1' && github.event.inputs.mode != 'refresh-token' && github.event.inputs.mode != 'predict-only'
         run: |
           MODE="${{ github.event.inputs.mode }}"
           if [ -z "$MODE" ]; then
