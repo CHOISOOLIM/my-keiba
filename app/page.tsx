@@ -33,6 +33,16 @@ interface PredictionLogRow {
   actual_rank: number | null;
   is_win_hit: boolean;
   is_place_hit: boolean;
+  created_at?: string | null;
+}
+
+// 경주일 오전 10시(KST) 이전에 저장된 예측만 '실전 사전 예측'으로 인정
+function isPreRaceLog(l: { race_date: string; created_at?: string | null }) {
+  if (!l.created_at || l.race_date.length !== 8) return false;
+  const cutoff = Date.parse(
+    `${l.race_date.slice(0, 4)}-${l.race_date.slice(4, 6)}-${l.race_date.slice(6, 8)}T10:00:00+09:00`
+  );
+  return Date.parse(l.created_at) < cutoff;
 }
 
 function meetToSlug(meet: string) {
@@ -176,7 +186,6 @@ export default function Home() {
         supabase
           .from('prediction_logs')
           .select('*')
-          .not('actual_rank', 'is', null)
           .order('race_date', { ascending: false })
           .order('meet', { ascending: true })
           .order('race_no', { ascending: true })
@@ -190,8 +199,17 @@ export default function Home() {
       }
 
       if (!logsRes.error && logsRes.data) {
-        setLogs(logsRes.data);
-        const lDates = Array.from(new Set(logsRes.data.map((r) => r.race_date)));
+        // 결과가 나온 경주만 검증표에 표시 (순위 없는 픽 = 출전취소)
+        const finishedRaces = new Set(
+          logsRes.data
+            .filter((r) => r.actual_rank !== null)
+            .map((r) => `${r.race_date}-${r.meet}-${r.race_no}`)
+        );
+        const finishedLogs = logsRes.data.filter((r) =>
+          finishedRaces.has(`${r.race_date}-${r.meet}-${r.race_no}`)
+        );
+        setLogs(finishedLogs);
+        const lDates = Array.from(new Set(finishedLogs.map((r) => r.race_date)));
         if (lDates.length > 0) setSelectedLogDate(lDates[0]);
       }
 
@@ -217,6 +235,10 @@ export default function Home() {
       if (picks.some((p) => p.actual_rank === 1)) top3WinRaces += 1;
     }
 
+    const liveTop1 = top1.filter((l) => isPreRaceLog(l));
+    const liveWin = liveTop1.filter((l) => l.is_win_hit).length;
+    const livePlace = liveTop1.filter((l) => l.is_place_hit).length;
+
     return {
       totalRaces,
       winHits,
@@ -224,6 +246,10 @@ export default function Home() {
       placeHits,
       placeRate: totalRaces > 0 ? ((placeHits / totalRaces) * 100).toFixed(1) : '0.0',
       top3WinRate: raceMap.size > 0 ? ((top3WinRaces / raceMap.size) * 100).toFixed(1) : '0.0',
+      liveRaces: liveTop1.length,
+      liveWin,
+      livePlace,
+      backtestRaces: totalRaces - liveTop1.length,
     };
   }, [logs]);
 
@@ -429,7 +455,9 @@ export default function Home() {
             </section>
             <div className="text-[11px] text-slate-400 text-right px-1 space-y-0.5">
               <p>
-                ※ 과거 134경주는 AI 알고리즘 백테스트(시뮬레이션) 검증 결과이며, 11/27(금)부터는 실제 사전 예측 기록이 누적됩니다.
+                {kpiStats.liveRaces > 0
+                  ? `※ 실전 사전 예측 ${kpiStats.liveRaces}경주: 단승 ${kpiStats.liveWin}회(${((kpiStats.liveWin / kpiStats.liveRaces) * 100).toFixed(1)}%) · 연승 ${kpiStats.livePlace}회(${((kpiStats.livePlace / kpiStats.liveRaces) * 100).toFixed(1)}%) / 나머지 ${kpiStats.backtestRaces}경주는 백테스트(시뮬레이션) 결과입니다.`
+                  : `※ 현재 ${kpiStats.backtestRaces}경주는 백테스트(시뮬레이션) 결과이며, 12/12(토)부터 경주 전에 저장된 실전 사전 예측이 별도 집계됩니다.`}
               </p>
               <p className="text-slate-500">
                 ※ 한국마사회 공공데이터 확정 집계 시차로 인해 주말 경주 결과는 익일 오전 중 자동 반영됩니다.
@@ -736,7 +764,9 @@ export default function Home() {
                       </span>
                     ) : (
                       <span className="px-2 py-0.5 rounded-full text-[11px] bg-slate-800 text-slate-400">
-                        실제 {top1Pick?.actual_rank ?? '-'}착
+                        {top1Pick && top1Pick.actual_rank !== null
+                          ? `실제 ${top1Pick.actual_rank}착`
+                          : '1순위 출전취소'}
                       </span>
                     )}
                   </div>
@@ -777,7 +807,7 @@ export default function Home() {
                                 : 'text-slate-400'
                             }`}
                           >
-                            {p.actual_rank ? `실제 ${p.actual_rank}착` : '경기 전'}
+                            {p.actual_rank ? `실제 ${p.actual_rank}착` : '출전취소'}
                           </div>
                           <div className="text-[10px] text-slate-500">
                             예측 {p.ai_score.toFixed(1)}점

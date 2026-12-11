@@ -88,6 +88,70 @@ async function fetchAllRows(table, orderCol = 'race_date') {
   return all;
 }
 
+function getKstTodayStr() {
+  const kst = new Date(Date.now() + 9 * 60 * 60 * 1000);
+  return `${kst.getUTCFullYear()}${String(kst.getUTCMonth() + 1).padStart(2, '0')}${String(kst.getUTCDate()).padStart(2, '0')}`;
+}
+
+function parseRank(ord) {
+  const num = parseInt(String(ord || '').replace(/[^0-9]/g, ''), 10);
+  if (!num || num <= 0 || num > 30) return null;
+  return num;
+}
+
+// 이번 달 확정 경주 결과를 race_history에 동기화 (끝나지 않은 경주는 제외)
+async function syncMonthResults() {
+  const today = getKstTodayStr();
+  const yyyymm = today.slice(0, 6);
+  const meets = [
+    { code: '1', name: '서울' },
+    { code: '3', name: '부산경남' },
+    { code: '2', name: '제주' },
+  ];
+  let saved = 0;
+  for (const meet of meets) {
+    try {
+      const url = `https://apis.data.go.kr/B551015/API214_1/RaceDetailResult_1?ServiceKey=${KRA_KEY}&pageNo=1&numOfRows=1000&meet=${meet.code}&rc_month=${yyyymm}&_type=json`;
+      const res = await fetch(url);
+      const json = JSON.parse(await res.text());
+      let items = json?.response?.body?.items?.item;
+      if (!items) continue;
+      if (!Array.isArray(items)) items = [items];
+      const rows = [];
+      for (const item of items) {
+        const hName = cleanHorseName(item.hrName);
+        const rcDate = String(item.rcDate || '');
+        const rcNo = Number(item.rcNo || 0);
+        const rank = parseRank(item.ord);
+        if (!hName || !rcDate || !rcNo) continue;
+        if (rank === null && rcDate >= today) continue;
+        rows.push({
+          race_date: rcDate,
+          meet: meet.name,
+          race_no: rcNo,
+          distance: Number(item.rcDist || 0),
+          horse_name: hName,
+          gate_no: Number(item.chulNo || 0),
+          jockey_name: String(item.jkName || '').trim(),
+          weight: Number(item.wgBudam || 0),
+          rank,
+          record_time: Number(item.rcTime || 0),
+        });
+      }
+      for (let i = 0; i < rows.length; i += 500) {
+        const { error } = await supabase
+          .from('race_history')
+          .upsert(rows.slice(i, i + 500), { onConflict: 'race_date,meet,race_no,horse_name' });
+        if (error) console.error('race_history 저장 오류:', error.message);
+        else saved += Math.min(500, rows.length - i);
+      }
+    } catch (e) {
+      console.error(`${meet.name} 결과 동기화 실패 (건너뜀):`, e.message);
+    }
+  }
+  console.log(`이번 달 확정 결과 ${saved}건 동기화 완료.`);
+}
+
 async function fetchUpcomingEntries(rcDate, meet = '1') {
   const url = `https://apis.data.go.kr/B551015/API26_2/entrySheet_2?ServiceKey=${KRA_KEY}&pageNo=1&numOfRows=500&meet=${meet}&rc_date=${rcDate}&_type=json`;
   const res = await fetch(url);
@@ -145,8 +209,12 @@ function calculateTunedWinScore(horseStat, recentHistory, jockeyStat, distAvgSpe
   }
 
   const totalRaces = Math.max(horseStat?.total_races || 0, apiTotal, validRecents.length);
-  const winCount =
-    apiTotal > 0 ? apiWin : validRecents.filter((r) => r.rank === 1).length;
+  // 화면 표시용 전적: 승수·출전수·%를 반드시 같은 출처에서 계산 (마사회 통산 우선, 없으면 DB 기록)
+  const shownStarts = apiTotal > 0 ? apiTotal : validRecents.length;
+  const shownWins = apiTotal > 0 ? apiWin : validRecents.filter((r) => r.rank === 1).length;
+  const shownPlaces = apiTotal > 0 ? apiPlace : validRecents.filter((r) => r.rank <= 3).length;
+  const shownWinPct = shownStarts > 0 ? Math.round((shownWins / shownStarts) * 100) : 0;
+  const shownPlacePct = shownStarts > 0 ? Math.round((shownPlaces / shownStarts) * 100) : 0;
 
   // 순수 신예마 보수적 평가
   if (totalRaces === 0) {
@@ -280,8 +348,8 @@ function calculateTunedWinScore(horseStat, recentHistory, jockeyStat, distAvgSpe
   const totalScore = Number(Math.min(96.5, Math.max(10, scaledScore)).toFixed(1));
 
   const reasons = [
-    `승률 ${(rawWinRate * 100).toFixed(0)}%(${winCount}/${totalRaces}전)`,
-    `입상률 ${(rawPlaceRate * 100).toFixed(0)}%`,
+    `승률 ${shownWinPct}%(${shownWins}/${shownStarts}전)`,
+    `입상률 ${shownPlacePct}%`,
     formNote,
     speedNote,
     distNote,
@@ -297,8 +365,11 @@ function calculateTunedWinScore(horseStat, recentHistory, jockeyStat, distAvgSpe
 }
 
 async function runPredictionAndBacktest() {
+  await syncMonthResults();
+
   const targetDates = getThisWeekendDates();
   const refToday = targetDates[0] || '20261204';
+  const todayKst = getKstTodayStr();
 
   const [horsesData, allHistory] = await Promise.all([
     fetchAllRows('horses', 'horse_name'),
@@ -397,7 +468,9 @@ async function runPredictionAndBacktest() {
   }
 
   // 2. 최근 12개 경마일 백테스트 검증
-  const uniqueDates = Array.from(new Set(allHistory.map((r) => r.race_date))).sort();
+  const uniqueDates = Array.from(
+    new Set(allHistory.filter((r) => r.rank !== null && r.race_date < todayKst).map((r) => r.race_date))
+  ).sort();
   const recentTestDates = uniqueDates.slice(-12);
 
   const raceGroups = new Map();
@@ -465,24 +538,80 @@ async function runPredictionAndBacktest() {
     });
   }
 
-  if (logRows.length > 0) {
-    await supabase.from('prediction_logs').delete().neq('id', 0);
-    for (let i = 0; i < logRows.length; i += 100) {
-      const chunk = logRows.slice(i, i + 100);
-      const { error } = await supabase.from('prediction_logs').insert(chunk);
-      if (error) console.error('prediction_logs 저장 오류:', error.message);
-    }
-    const top1Logs = logRows.filter((l) => l.predicted_rank === 1);
-    const winHits = top1Logs.filter((l) => l.is_win_hit).length;
-    const placeHits = top1Logs.filter((l) => l.is_place_hit).length;
+  // 백테스트 기록: 이미 있는 기록(특히 사전 예측)은 절대 지우거나 덮어쓰지 않고, 빈 날짜만 채움
+  for (let i = 0; i < logRows.length; i += 200) {
+    const { error } = await supabase
+      .from('prediction_logs')
+      .upsert(logRows.slice(i, i + 200), {
+        onConflict: 'race_date,meet,race_no,predicted_rank',
+        ignoreDuplicates: true,
+      });
+    if (error) console.error('prediction_logs 저장 오류:', error.message);
+  }
+
+  // 3. 이번 주 경주 사전 예측 스냅샷 (경주 전 기록 → 실전 성적의 근거, 이후 덮어쓰지 않음)
+  const grouped = new Map();
+  for (const r of upcomingRows) {
+    const k = `${r.race_date}_${r.meet}_${r.race_no}`;
+    if (!grouped.has(k)) grouped.set(k, []);
+    grouped.get(k).push(r);
+  }
+  const snapshotRows = [];
+  for (const [, list] of grouped.entries()) {
+    list.sort((a, b) => b.ai_score - a.ai_score);
+    list.slice(0, 3).forEach((pk, idx) => {
+      snapshotRows.push({
+        race_date: pk.race_date,
+        meet: pk.meet,
+        race_no: pk.race_no,
+        distance: pk.distance,
+        predicted_rank: idx + 1,
+        gate_no: pk.gate_no,
+        horse_name: cleanHorseName(pk.horse_name),
+        jockey_name: pk.jockey_name,
+        ai_score: pk.ai_score,
+        reason: pk.reason,
+      });
+    });
+  }
+  for (let i = 0; i < snapshotRows.length; i += 200) {
+    const { error } = await supabase
+      .from('prediction_logs')
+      .upsert(snapshotRows.slice(i, i + 200), {
+        onConflict: 'race_date,meet,race_no,predicted_rank',
+        ignoreDuplicates: true,
+      });
+    if (error) console.error('사전 예측 스냅샷 저장 오류:', error.message);
+  }
+  console.log(`이번 주 사전 예측 ${snapshotRows.length}건 기록 (기존 기록은 유지).`);
+
+  // 4. 아직 채점 안 된 예측 기록 채점
+  const rankMap = new Map();
+  for (const r of allHistory) {
+    if (r.rank !== null) rankMap.set(`${r.race_date}_${r.meet}_${r.race_no}_${r.horse_name}`, r.rank);
+  }
+  const { data: ungraded } = await supabase
+    .from('prediction_logs')
+    .select('id, race_date, meet, race_no, horse_name')
+    .is('actual_rank', null);
+  let graded = 0;
+  for (const log of ungraded || []) {
+    const rank = rankMap.get(`${log.race_date}_${log.meet}_${log.race_no}_${cleanHorseName(log.horse_name)}`);
+    if (rank === undefined) continue;
+    const { error } = await supabase
+      .from('prediction_logs')
+      .update({ actual_rank: rank, is_win_hit: rank === 1, is_place_hit: rank <= 3 })
+      .eq('id', log.id);
+    if (!error) graded++;
+  }
+  console.log(`예측 기록 ${graded}건 채점 완료.`);
+
+  const top1Logs = logRows.filter((l) => l.predicted_rank === 1 && l.actual_rank !== null);
+  const winHits = top1Logs.filter((l) => l.is_win_hit).length;
+  const placeHits = top1Logs.filter((l) => l.is_place_hit).length;
+  if (top1Logs.length > 0) {
     console.log(
-      `3개년+최신성 가중치 v2 백테스트 결과: 총 ${top1Logs.length}경주 중 1순위 단승 적중 ${winHits}회(${(
-        (winHits / top1Logs.length) *
-        100
-      ).toFixed(1)}%), 연승(3위 내) 적중 ${placeHits}회(${(
-        (placeHits / top1Logs.length) *
-        100
-      ).toFixed(1)}%)`
+      `백테스트(참고용): ${top1Logs.length}경주 중 1순위 단승 ${winHits}회(${((winHits / top1Logs.length) * 100).toFixed(1)}%), 연승 ${placeHits}회(${((placeHits / top1Logs.length) * 100).toFixed(1)}%)`
     );
   }
 }
