@@ -10,6 +10,36 @@ const supabase = createClient(
 
 const KRA_KEY = process.env.KRA_API_KEY.trim();
 
+// 공공데이터포털은 해외 서버(GitHub Actions)의 접속을 자주 끊는다.
+// 먼저 바로 불러 보고, 안 되면 서울 리전에서 도는 우리 사이트의 /api/kra 를 거쳐서 불러온다.
+const KRA_PROXY_URL = (process.env.KRA_PROXY_URL || 'https://my-keiba-beta.vercel.app/api/kra').trim();
+async function kraFetch(endpoint, params) {
+  const qs = new URLSearchParams(params).toString();
+  try {
+    return await fetch(`https://apis.data.go.kr/B551015/${endpoint}?ServiceKey=${KRA_KEY}&${qs}`, {
+      signal: AbortSignal.timeout(15000),
+    });
+  } catch (e) {
+    console.warn(`[KRA] 바로 연결 실패 (${e.cause?.code || e.message}), 서울 서버를 거쳐 다시 시도합니다.`);
+  }
+  let lastErr;
+  for (let i = 0; i < 3; i++) {
+    try {
+      const res = await fetch(`${KRA_PROXY_URL}?endpoint=${encodeURIComponent(endpoint)}&${qs}`, {
+        headers: { 'x-kra-key': KRA_KEY },
+        signal: AbortSignal.timeout(50000),
+      });
+      if (res.status === 401) throw new Error('서울 서버가 KRA_API_KEY를 받지 않았어요 (Vercel과 GitHub의 KRA_API_KEY가 같은지 확인)');
+      if (res.ok) return res;
+      lastErr = new Error(`서울 서버 응답 ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    } catch (e) {
+      lastErr = e;
+    }
+    await new Promise((r) => setTimeout(r, 3000 * (i + 1)));
+  }
+  throw lastErr;
+}
+
 function cleanHorseName(name) {
   return String(name || '')
     .replace(/^\[[^\]]+\]\s*/, '')
@@ -111,8 +141,7 @@ async function syncMonthResults() {
   let saved = 0;
   for (const meet of meets) {
     try {
-      const url = `https://apis.data.go.kr/B551015/API214_1/RaceDetailResult_1?ServiceKey=${KRA_KEY}&pageNo=1&numOfRows=1000&meet=${meet.code}&rc_month=${yyyymm}&_type=json`;
-      const res = await fetch(url);
+      const res = await kraFetch('API214_1/RaceDetailResult_1', { pageNo: '1', numOfRows: '1000', meet: meet.code, rc_month: yyyymm, _type: 'json' });
       const json = JSON.parse(await res.text());
       let items = json?.response?.body?.items?.item;
       if (!items) continue;
@@ -153,8 +182,7 @@ async function syncMonthResults() {
 }
 
 async function fetchUpcomingEntries(rcDate, meet = '1') {
-  const url = `https://apis.data.go.kr/B551015/API26_2/entrySheet_2?ServiceKey=${KRA_KEY}&pageNo=1&numOfRows=500&meet=${meet}&rc_date=${rcDate}&_type=json`;
-  const res = await fetch(url);
+  const res = await kraFetch('API26_2/entrySheet_2', { pageNo: '1', numOfRows: '500', meet: String(meet), rc_date: String(rcDate), _type: 'json' });
   const text = await res.text();
   try {
     const json = JSON.parse(text);
