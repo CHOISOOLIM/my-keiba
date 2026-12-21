@@ -1,12 +1,3 @@
 {
-  "crons": [
-    {
-      "path": "/api/cron/update-keiba",
-      "schedule": "0 8 * * 4"
-    },
-    {
-      "path": "/api/cron/update-keiba",
-      "schedule": "0 0 * * 1"
-    }
-  ]
+  "crons": []
 }
